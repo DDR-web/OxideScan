@@ -2,26 +2,34 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 BIN_DIR="${HOME}/.local/bin"
 ICON_DIR="${HOME}/.local/share/icons/hicolor/256x256/apps"
 PIXMAP_DIR="${HOME}/.local/share/pixmaps"
 APP_DIR="${HOME}/.local/share/applications"
 
-echo "==> Building OxideScan (release)..."
-cd "${REPO_ROOT}"
-cargo build --release
+if [ -x "${SCRIPT_DIR}/oxidescan" ] && [ -f "${SCRIPT_DIR}/assets/logo.png" ]; then
+    echo "==> Using prebuilt OxideScan binary..."
+    BINARY_PATH="${SCRIPT_DIR}/oxidescan"
+    LOGO_PATH="${SCRIPT_DIR}/assets/logo.png"
+else
+    REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+    echo "==> Building OxideScan (release)..."
+    cd "${REPO_ROOT}"
+    cargo build --release
+    BINARY_PATH="${REPO_ROOT}/target/release/oxidescan"
+    LOGO_PATH="${REPO_ROOT}/assets/logo.png"
+fi
 
 echo "==> Installing binary to ${BIN_DIR}/oxidescan..."
 mkdir -p "${BIN_DIR}" "${ICON_DIR}" "${PIXMAP_DIR}" "${APP_DIR}"
-install -m 755 "${REPO_ROOT}/target/release/oxidescan" "${BIN_DIR}/oxidescan"
+install -m 755 "${BINARY_PATH}" "${BIN_DIR}/oxidescan"
 
 echo "==> Installing official application icon..."
-# Rimuove eventuali vecchie icone SVG legacy che avrebbero priorità nel tema hicolor di GNOME/GTK
+# Remove any legacy SVG icon that could override the PNG in GNOME/GTK icon themes
 rm -f "${HOME}/.local/share/icons/hicolor/scalable/apps/oxidescan.svg"
-install -m 644 "${REPO_ROOT}/assets/logo.png" "${ICON_DIR}/oxidescan.png"
-install -m 644 "${REPO_ROOT}/assets/logo.png" "${PIXMAP_DIR}/oxidescan.png"
+install -m 644 "${LOGO_PATH}" "${ICON_DIR}/oxidescan.png"
+install -m 644 "${LOGO_PATH}" "${PIXMAP_DIR}/oxidescan.png"
 
 echo "==> Creating desktop entry at ${APP_DIR}/oxidescan.desktop..."
 cat > "${APP_DIR}/oxidescan.desktop" <<EOF
@@ -50,5 +58,5 @@ echo ""
 echo "OxideScan installed successfully!"
 echo "Ensure ${BIN_DIR} is in your PATH, then launch 'OxideScan' from your app launcher or terminal."
 echo ""
-echo "Optional (recommended) — grant non-root memory inspection permission:"
+echo "Optional (recommended for scanning native Linux apps) — grant non-root memory inspection permission:"
 echo "  sudo setcap cap_sys_ptrace+ep ${BIN_DIR}/oxidescan"

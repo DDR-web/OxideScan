@@ -9,6 +9,8 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/DDR-web/OxideScan/releases/latest"><img src="https://img.shields.io/github/v/release/DDR-web/OxideScan?color=00FFD0&style=flat-square" alt="Latest Release" /></a>
+  <a href="https://github.com/DDR-web/OxideScan/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/DDR-web/OxideScan/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-00FFD0?style=flat-square" alt="License: MIT" /></a>
   <img src="https://img.shields.io/badge/language-Rust-FFAA33?style=flat-square" alt="Rust" />
   <img src="https://img.shields.io/badge/platform-Linux%20(X11%20%2F%20Wayland)-14E89E?style=flat-square" alt="Platform: Linux" />
@@ -76,7 +78,29 @@ OxideScan/
     └── uninstall.sh              # Clean removal script
 ```
 
-## Prerequisites (Linux)
+## Installation
+
+### Option 1 — Prebuilt Binary (Recommended, no Rust required)
+
+Download the latest Linux `x86_64` archive from the **[Releases page](https://github.com/DDR-web/OxideScan/releases/latest)**:
+
+```bash
+# Download and extract the latest release
+curl -fsSL https://github.com/DDR-web/OxideScan/releases/latest/download/oxidescan-linux-x86_64.tar.gz | tar -xz
+cd oxidescan-linux-x86_64
+
+# Run directly (portable):
+./oxidescan
+
+# Or install to ~/.local/bin + desktop app launcher:
+./install.sh
+```
+
+> Built on Ubuntu 22.04 (`glibc 2.35`) for broad compatibility across Ubuntu 22.04/24.04, Debian 12+, Zorin OS, Linux Mint, Fedora, Arch, and SteamOS.
+
+### Option 2 — Build from Source
+
+#### Prerequisites (Linux)
 
 - **Rust toolchain** (1.87+ / stable via [rustup.rs](https://rustup.rs))
 - **System GUI libraries** (Debian / Ubuntu):
@@ -88,9 +112,7 @@ sudo apt-get install -y \
   libxkbcommon-dev libwayland-dev libgl1-mesa-dev libgtk-3-dev pkg-config
 ```
 
-## Building & Installing
-
-### Quick Run
+#### Quick Run
 
 ```bash
 git clone https://github.com/DDR-web/OxideScan.git
@@ -98,13 +120,13 @@ cd OxideScan
 cargo run --release
 ```
 
-### Desktop Installation (App Launcher + `~/.local/bin/oxidescan`)
+#### Desktop Installation (App Launcher + `~/.local/bin/oxidescan`)
 
 ```bash
 ./scripts/install.sh
 ```
 
-To uninstall:
+To uninstall (works for both prebuilt and source installs):
 
 ```bash
 ./scripts/uninstall.sh
