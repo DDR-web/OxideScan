@@ -1,0 +1,18 @@
+[package]
+name = "oxidescan-core"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Core memory scanning, process inspection, and value freezing engine for OxideScan"
+
+[dependencies]
+rayon.workspace = true
+crossbeam-channel.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+nix.workspace = true
+libc.workspace = true

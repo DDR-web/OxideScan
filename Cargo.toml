@@ -1,0 +1,51 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/oxidescan-core",
+    "crates/oxidescan-gui",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+authors = ["OxideScan Contributors"]
+license = "MIT"
+repository = "https://github.com/oxidescan/oxidescan"
+homepage = "https://github.com/oxidescan/oxidescan"
+readme = "README.md"
+keywords = ["memory-scanner", "linux", "forensics", "egui", "debugging"]
+categories = ["development-tools::debugging", "gui"]
+
+[workspace.dependencies]
+# Internal crates
+oxidescan-core = { path = "crates/oxidescan-core" }
+
+# GUI Framework & Plotting
+eframe = { version = "0.29", default-features = false, features = [
+    "default_fonts",
+    "glow",
+    "wayland",
+    "x11",
+] }
+egui = "0.29"
+egui_extras = "0.29"
+egui_plot = "0.29"
+
+# Concurrency & Parallelism
+rayon = "1.10"
+crossbeam-channel = "0.5"
+
+# Linux Syscalls & Low-Level Memory Handling
+nix = { version = "0.29", features = ["uio", "process", "signal"] }
+libc = "0.2"
+
+# Error Handling & Logging
+thiserror = "1.0"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
