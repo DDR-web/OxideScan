@@ -162,9 +162,9 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-## Transparency Note
+## Development Note
 
-Parts of this project's codebase and documentation were developed with the assistance of AI tools, reviewed, tested, and verified on real Linux workloads.
+This project was designed and developed with the assistance of AI coding agents (used for code generation, refactoring, testing, and documentation), with architecture choices, verification on real Linux workloads, and final review directed by the repository author.
 
 ## License
 
