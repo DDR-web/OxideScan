@@ -20,6 +20,10 @@
 
 **OxideScan** is a modern, lightweight, ultra-fast alternative to Game Conqueror (`scanmem`) and Cheat Engine on Linux. Built from the ground up in Rust, it combines zero-`ptrace` bulk memory reads (`process_vm_readv`/`process_vm_writev`), Rayon multi-threaded parallel scanning, a dedicated low-latency freeze worker, and a sleek GPU-accelerated `egui` interface.
 
+<p align="center">
+  <img src="assets/screenshot.jpg" alt="OxideScan Interface" width="900" />
+</p>
+
 ## Key Features
 
 - **Blazing-Fast Linux Memory I/O**:
