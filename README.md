@@ -136,6 +136,10 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
+## Transparency Note
+
+Parts of this project's codebase and documentation were developed with the assistance of AI tools, reviewed, tested, and verified on real Linux workloads.
+
 ## License
 
 Released under the [MIT License](LICENSE).
