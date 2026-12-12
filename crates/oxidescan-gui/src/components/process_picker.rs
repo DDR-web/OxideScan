@@ -2,7 +2,7 @@ use eframe::egui::{
     self, Align2, Color32, FontFamily, FontId, Image, Key, Order, Pos2, Rect, RichText, Rounding,
     Sense, Stroke, Ui, Vec2,
 };
-use oxidescan_core::{IconSource, ProcessInfo};
+use oxidescan_core::{format_bytes_volume, IconSource, ProcessInfo};
 
 use crate::i18n::Language;
 use crate::icon_cache::{paint_fallback_process_icon_at, FallbackIconKind, ProcessIconCache};
@@ -52,8 +52,9 @@ impl ProcessListEntry {
         self.is_game || self.is_desktop_app || self.info.is_user_app
     }
 
-    /// Chiave di ordinamento: Giochi per primi -> App desktop con icona -> Altre app utente -> Processi di sistema.
-    pub fn sort_rank(&self) -> (u8, String, u32) {
+    /// Chiave di ordinamento: Giochi per primi (ordinati per RAM decrescente così `-Win64-Shipping.exe`
+    /// compare SEMPRE prima del piccolo launcher stub!) -> App desktop -> Altre app -> Sistema.
+    pub fn sort_rank(&self) -> (u8, std::cmp::Reverse<u64>, String, u32) {
         let tier = if self.is_game {
             0
         } else if self.is_desktop_app && self.icon.is_some() {
@@ -63,8 +64,10 @@ impl ProcessListEntry {
         } else {
             3
         };
+        let ram_rank = if tier == 0 { self.info.rss_bytes } else { 0 };
         (
             tier,
+            std::cmp::Reverse(ram_rank),
             self.primary_title().to_ascii_lowercase(),
             self.info.pid,
         )
@@ -128,6 +131,7 @@ pub fn show_header_and_process_picker(
     icon_cache: &mut ProcessIconCache,
     has_active_scan: bool,
     is_scanning: bool,
+    show_scan_buttons: bool,
     ptrace_warning: Option<&str>,
     is_maximized: &mut bool,
 ) -> ProcessPickerAction {
@@ -239,7 +243,11 @@ pub fn show_header_and_process_picker(
 
         let btn_w = 106.0;
         let refresh_w = 32.0;
-        let right_controls_w = btn_w * 2.0 + refresh_w + 18.0;
+        let right_controls_w = if show_scan_buttons {
+            btn_w * 2.0 + refresh_w + 18.0
+        } else {
+            refresh_w + 6.0
+        };
         let selector_w = (ui.available_width() - right_controls_w).max(180.0);
 
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(selector_w, 32.0), Sense::click());
@@ -345,42 +353,44 @@ pub fn show_header_and_process_picker(
             action.refresh_requested = true;
         }
 
-        let first_label = if has_active_scan {
-            lang.new_scan()
-        } else {
-            lang.first_scan()
-        };
+        if show_scan_buttons {
+            let first_label = if has_active_scan {
+                lang.new_scan()
+            } else {
+                lang.first_scan()
+            };
 
-        let can_first = !is_scanning && selected_pid.is_some();
-        let new_scan_fill = Color32::from_rgb(0x12, 0xBA, 0x82);
-        if theme::glow_action_button(
-            ui,
-            first_label,
-            new_scan_fill,
-            theme::ACCENT_CYAN,
-            theme::TEXT_DARK,
-            Vec2::new(btn_w, 32.0),
-            can_first,
-        )
-        .clicked()
-        {
-            action.first_or_new_scan_clicked = true;
-        }
+            let can_first = !is_scanning && selected_pid.is_some();
+            let new_scan_fill = Color32::from_rgb(0x12, 0xBA, 0x82);
+            if theme::glow_action_button(
+                ui,
+                first_label,
+                new_scan_fill,
+                theme::ACCENT_CYAN,
+                theme::TEXT_DARK,
+                Vec2::new(btn_w, 32.0),
+                can_first,
+            )
+            .clicked()
+            {
+                action.first_or_new_scan_clicked = true;
+            }
 
-        let can_next = !is_scanning && selected_pid.is_some() && has_active_scan;
-        let next_scan_fill = Color32::from_rgb(0xC9, 0x8B, 0x2E);
-        if theme::glow_action_button(
-            ui,
-            lang.next_scan(),
-            next_scan_fill,
-            theme::ACCENT_AMBER,
-            theme::TEXT_DARK,
-            Vec2::new(btn_w, 32.0),
-            can_next,
-        )
-        .clicked()
-        {
-            action.next_scan_clicked = true;
+            let can_next = !is_scanning && selected_pid.is_some() && has_active_scan;
+            let next_scan_fill = Color32::from_rgb(0xC9, 0x8B, 0x2E);
+            if theme::glow_action_button(
+                ui,
+                lang.next_scan(),
+                next_scan_fill,
+                theme::ACCENT_AMBER,
+                theme::TEXT_DARK,
+                Vec2::new(btn_w, 32.0),
+                can_next,
+            )
+            .clicked()
+            {
+                action.next_scan_clicked = true;
+            }
         }
     });
 
@@ -714,8 +724,47 @@ pub fn show_process_picker_modal(
                                         },
                                     );
 
-                                    // Badge GIOCO / GAME per i processi di gioco
+                                    // Badge RAM (es. 760 MB) + Badge GIOCO / GAME per distinguere subito il gioco reale dal launcher stub
                                     let mut right_limit = row_rect.right() - 138.0;
+                                    if entry.info.rss_bytes >= 1024 * 1024 {
+                                        let ram_text =
+                                            format_bytes_volume(entry.info.rss_bytes as usize);
+                                        let ram_w = 56.0;
+                                        let ram_rect = Rect::from_center_size(
+                                            Pos2::new(
+                                                right_limit - ram_w * 0.5,
+                                                row_rect.center().y,
+                                            ),
+                                            Vec2::new(ram_w, 18.0),
+                                        );
+                                        let is_big = entry.info.rss_bytes >= 150 * 1024 * 1024;
+                                        let ram_col = if is_big {
+                                            theme::ACCENT_CYAN
+                                        } else {
+                                            theme::TEXT_MUTED
+                                        };
+                                        painter.rect(
+                                            ram_rect,
+                                            Rounding::same(4.0),
+                                            Color32::from_rgba_unmultiplied(0x0B, 0x1D, 0x1C, 210),
+                                            Stroke::new(
+                                                0.9_f32,
+                                                if is_big {
+                                                    theme::BORDER_WINDOW
+                                                } else {
+                                                    theme::BORDER_SUBTLE
+                                                },
+                                            ),
+                                        );
+                                        painter.text(
+                                            ram_rect.center(),
+                                            Align2::CENTER_CENTER,
+                                            &ram_text,
+                                            FontId::new(10.0, FontFamily::Monospace),
+                                            ram_col,
+                                        );
+                                        right_limit -= ram_w + 6.0;
+                                    }
                                     if entry.is_game {
                                         let badge_w = 48.0;
                                         let badge_rect = Rect::from_center_size(

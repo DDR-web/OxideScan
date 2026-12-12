@@ -1,4 +1,4 @@
-//! Persistenza leggera e zero-dipendenze delle preferenze utente e del layout della finestra
+//! Persistenza leggera e zero-dipendenze delle preferenze utente e del layout/geometria finestra
 //! in `$XDG_CONFIG_HOME/oxidescan/config.ini` (o `~/.config/oxidescan/config.ini`).
 
 use std::fs;
@@ -13,6 +13,12 @@ pub const DEFAULT_LEFT_COL_RATIO: f32 = 0.56;
 pub const DEFAULT_FOOTER_RATIO: f32 = 0.42;
 pub const DEFAULT_PLOT_SPLIT_RATIO: f32 = 0.50;
 
+/// Dimensioni predefinite e minime della finestra principale.
+pub const DEFAULT_WINDOW_WIDTH: f32 = 1100.0;
+pub const DEFAULT_WINDOW_HEIGHT: f32 = 720.0;
+pub const MIN_WINDOW_WIDTH: f32 = 900.0;
+pub const MIN_WINDOW_HEIGHT: f32 = 580.0;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct AppConfig {
     pub language: Language,
@@ -22,6 +28,11 @@ pub struct AppConfig {
     pub chunk_size_kb: usize,
     pub freeze_interval_ms: u64,
     pub rayon_threads: Option<usize>,
+    pub window_width: f32,
+    pub window_height: f32,
+    pub window_x: Option<f32>,
+    pub window_y: Option<f32>,
+    pub window_maximized: bool,
 }
 
 impl Default for AppConfig {
@@ -34,6 +45,11 @@ impl Default for AppConfig {
             chunk_size_kb: DEFAULT_CHUNK_SIZE / 1024,
             freeze_interval_ms: DEFAULT_FREEZE_INTERVAL_MS,
             rayon_threads: None,
+            window_width: DEFAULT_WINDOW_WIDTH,
+            window_height: DEFAULT_WINDOW_HEIGHT,
+            window_x: None,
+            window_y: None,
+            window_maximized: false,
         }
     }
 }
@@ -133,6 +149,38 @@ impl AppConfig {
                         }
                     }
                 }
+                "window_width" => {
+                    if let Ok(n) = val.parse::<f32>() {
+                        if n.is_finite() {
+                            cfg.window_width = n.clamp(MIN_WINDOW_WIDTH, 7680.0);
+                        }
+                    }
+                }
+                "window_height" => {
+                    if let Ok(n) = val.parse::<f32>() {
+                        if n.is_finite() {
+                            cfg.window_height = n.clamp(MIN_WINDOW_HEIGHT, 4320.0);
+                        }
+                    }
+                }
+                "window_x" => {
+                    if let Ok(n) = val.parse::<f32>() {
+                        if n.is_finite() {
+                            cfg.window_x = Some(n.clamp(-4000.0, 16000.0));
+                        }
+                    }
+                }
+                "window_y" => {
+                    if let Ok(n) = val.parse::<f32>() {
+                        if n.is_finite() {
+                            cfg.window_y = Some(n.clamp(-4000.0, 16000.0));
+                        }
+                    }
+                }
+                "window_maximized" => {
+                    cfg.window_maximized =
+                        matches!(val.to_ascii_lowercase().as_str(), "true" | "1" | "yes");
+                }
                 _ => {}
             }
         }
@@ -148,7 +196,7 @@ impl AppConfig {
             Some(n) => n.to_string(),
             None => "auto".to_string(),
         };
-        format!(
+        let mut out = format!(
             "# OxideScan user configuration\n\
              language={}\n\
              left_col_ratio={:.4}\n\
@@ -156,7 +204,10 @@ impl AppConfig {
              plot_split_ratio={:.4}\n\
              chunk_size_kb={}\n\
              freeze_interval_ms={}\n\
-             rayon_threads={}\n",
+             rayon_threads={}\n\
+             window_width={:.1}\n\
+             window_height={:.1}\n\
+             window_maximized={}\n",
             lang_code,
             self.left_col_ratio,
             self.footer_ratio,
@@ -164,7 +215,18 @@ impl AppConfig {
             self.chunk_size_kb,
             self.freeze_interval_ms,
             threads_str,
-        )
+            self.window_width.clamp(MIN_WINDOW_WIDTH, 7680.0),
+            self.window_height.clamp(MIN_WINDOW_HEIGHT, 4320.0),
+            self.window_maximized,
+        );
+        if let (Some(x), Some(y)) = (self.window_x, self.window_y) {
+            out.push_str(&format!(
+                "window_x={:.1}\nwindow_y={:.1}\n",
+                x.clamp(-4000.0, 16000.0),
+                y.clamp(-4000.0, 16000.0),
+            ));
+        }
+        out
     }
 }
 
@@ -182,6 +244,11 @@ mod tests {
             chunk_size_kb: 512,
             freeze_interval_ms: 15,
             rayon_threads: Some(6),
+            window_width: 1440.0,
+            window_height: 860.0,
+            window_x: Some(120.0),
+            window_y: Some(80.0),
+            window_maximized: true,
         };
         let serialized = cfg.to_ini();
         let parsed = AppConfig::parse_ini(&serialized);
@@ -192,15 +259,25 @@ mod tests {
         assert_eq!(parsed.chunk_size_kb, 512);
         assert_eq!(parsed.freeze_interval_ms, 15);
         assert_eq!(parsed.rayon_threads, Some(6));
+        assert!((parsed.window_width - 1440.0).abs() < 1e-1);
+        assert!((parsed.window_height - 860.0).abs() < 1e-1);
+        assert_eq!(parsed.window_x, Some(120.0));
+        assert_eq!(parsed.window_y, Some(80.0));
+        assert!(parsed.window_maximized);
 
         // Valori fuori scala vengono limitati in sicurezza
         let clamped = AppConfig::parse_ini(
-            "left_col_ratio=99.0\nfooter_ratio=-5.0\nchunk_size_kb=1\nfreeze_interval_ms=9999\n",
+            "left_col_ratio=99.0\nfooter_ratio=-5.0\nchunk_size_kb=1\nfreeze_interval_ms=9999\n\
+             window_width=100\nwindow_height=99999\nwindow_x=-99999\nwindow_y=99999\n",
         );
         assert_eq!(clamped.language, Language::English);
         assert_eq!(clamped.left_col_ratio, 0.76);
         assert_eq!(clamped.footer_ratio, 0.18);
         assert_eq!(clamped.chunk_size_kb, 64);
         assert_eq!(clamped.freeze_interval_ms, 250);
+        assert_eq!(clamped.window_width, MIN_WINDOW_WIDTH);
+        assert_eq!(clamped.window_height, 4320.0);
+        assert_eq!(clamped.window_x, Some(-4000.0));
+        assert_eq!(clamped.window_y, Some(16000.0));
     }
 }

@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -5,14 +6,17 @@ use crossbeam_channel::{bounded, Receiver};
 use eframe::egui::{self, Key, Modifiers, RichText, Rounding, Stroke, TextureHandle, Vec2};
 use egui_extras::{Column, TableBuilder};
 use oxidescan_core::{
-    check_ptrace_scope, format_bytes_volume, list_processes, DesktopIconIndex, FreezerHandle,
-    FrozenTarget, MemoryReader, MemoryRegion, MemoryWriter, ProcessVmIo, PtraceScopeStatus,
-    Result as CoreResult, ScanMatch, ScanProgressTracker, ScanTelemetry, ScanType, ScanValue,
-    ScannerSession, ValueType,
+    check_ptrace_scope, encode_scaled_money_bytes, format_bytes_volume, list_processes,
+    parse_currency_input, parse_currency_number, parse_narrow_range, pause_process, resume_process,
+    DesktopIconIndex, FreezerHandle, FrozenTarget, MemoryReader, MemoryRegion, MemoryWriter,
+    MoneyBehavior, MoneyCandidate, MoneyDiscoveryConfig, MoneyScanMode, MoneyTrackerSession,
+    ProcessVmIo, PtraceScopeStatus, Result as CoreResult, ScanMatch, ScanProgressTracker,
+    ScanTelemetry, ScanType, ScanValue, ScannerSession, ValueType,
 };
 
 use crate::components::{
     cheat_list::{show_cheat_list, CheatEntry, CheatSelectionState},
+    money_scan::show_money_scan_panel,
     process_picker::{
         show_header_and_process_picker, show_process_picker_modal, ProcessListEntry,
         ProcessPickerTab,
@@ -22,7 +26,7 @@ use crate::components::{
     sidebar::{show_sidebar, SidebarTab},
     telemetry_plots::{show_telemetry_plots, PlotExpandMode, TelemetryChannel},
 };
-use crate::config::AppConfig;
+use crate::config::{AppConfig, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH};
 use crate::i18n::Language;
 use crate::icon_cache::ProcessIconCache;
 use crate::theme;
@@ -35,6 +39,11 @@ struct ActiveScanJob {
     last_sample_at: Instant,
     last_bytes: usize,
     pushed_live_samples: bool,
+}
+
+struct ActiveMoneyJob {
+    progress: Arc<ScanProgressTracker>,
+    result_rx: Receiver<(MoneyTrackerSession, CoreResult<ScanTelemetry>)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,6 +147,15 @@ pub struct OxideScanApp {
     logo_texture: Option<TextureHandle>,
     is_maximized: bool,
 
+    // Geometria finestra persistente + stato resize fluido anti-stretching
+    window_width: f32,
+    window_height: f32,
+    window_x: Option<f32>,
+    window_y: Option<f32>,
+    last_viewport_size: Vec2,
+    resizing_until: Option<Instant>,
+    window_config_dirty_since: Option<Instant>,
+
     active_tab: SidebarTab,
     icon_index: DesktopIconIndex,
     icon_cache: ProcessIconCache,
@@ -175,6 +193,25 @@ pub struct OxideScanApp {
     editing_cheat_id: Option<u64>,
     next_cheat_id: u64,
     freezer: FreezerHandle,
+
+    // Stato Money Scan (Scanner Cinetico Valute Veloci) + Pausa sicura SIGSTOP/SIGCONT
+    money_session: MoneyTrackerSession,
+    active_money_job: Option<ActiveMoneyJob>,
+    money_mode: MoneyScanMode,
+    money_behavior: MoneyBehavior,
+    money_value_input: String,
+    money_include_cents: bool,
+    money_progress_ratio: f32,
+    money_anim_progress_ratio: f32,
+    money_shimmer_started: Option<Instant>,
+    money_telemetry_text: String,
+    money_status_banner: Option<(String, bool)>,
+    money_quick_set_inputs: HashMap<(usize, ValueType), String>,
+    money_lock_order: bool,
+    money_table_interacted: bool,
+    last_money_live_tick: Instant,
+    last_money_resort: Instant,
+    paused_pid: Option<u32>,
 
     // Stato di espansione / ridimensionamento dinamico + animazione fluida delle sezioni Home
     left_col_ratio: f32,
@@ -220,11 +257,10 @@ pub struct OxideScanApp {
 }
 
 impl OxideScanApp {
-    pub fn new(cc: &eframe::CreationContext<'_>, logo_png_bytes: &[u8]) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, logo_png_bytes: &[u8], cfg: AppConfig) -> Self {
         theme::apply_oxide_theme(&cc.egui_ctx);
         let logo_texture = theme::load_logo_texture(&cc.egui_ctx, logo_png_bytes);
 
-        let cfg = AppConfig::load();
         let mut icon_index = DesktopIconIndex::build();
         let process_entries = build_process_entries(&mut icon_index);
         let ptrace_status = check_ptrace_scope();
@@ -244,7 +280,15 @@ impl OxideScanApp {
         Self {
             lang: cfg.language,
             logo_texture,
-            is_maximized: false,
+            is_maximized: cfg.window_maximized,
+
+            window_width: cfg.window_width,
+            window_height: cfg.window_height,
+            window_x: cfg.window_x,
+            window_y: cfg.window_y,
+            last_viewport_size: Vec2::new(cfg.window_width, cfg.window_height),
+            resizing_until: None,
+            window_config_dirty_since: None,
 
             active_tab: SidebarTab::Home,
             icon_index,
@@ -283,6 +327,24 @@ impl OxideScanApp {
             editing_cheat_id: None,
             next_cheat_id: 1,
             freezer,
+
+            money_session: MoneyTrackerSession::new(),
+            active_money_job: None,
+            money_mode: MoneyScanMode::ApproxValue,
+            money_behavior: MoneyBehavior::IncreasingFast,
+            money_value_input: String::new(),
+            money_include_cents: false,
+            money_progress_ratio: 0.0,
+            money_anim_progress_ratio: 0.0,
+            money_shimmer_started: None,
+            money_telemetry_text: String::new(),
+            money_status_banner: None,
+            money_quick_set_inputs: HashMap::new(),
+            money_lock_order: false,
+            money_table_interacted: false,
+            last_money_live_tick: now,
+            last_money_resort: now,
+            paused_pid: None,
 
             left_col_ratio: cfg.left_col_ratio,
             anim_left_col_ratio: cfg.left_col_ratio,
@@ -336,9 +398,258 @@ impl OxideScanApp {
             } else {
                 Some(self.rayon_threads)
             },
+            window_width: self.window_width,
+            window_height: self.window_height,
+            window_x: self.window_x,
+            window_y: self.window_y,
+            window_maximized: self.is_maximized,
         };
         cfg.save();
         self.config_dirty = false;
+        self.window_config_dirty_since = None;
+    }
+
+    fn ensure_target_resumed(&mut self) {
+        if let Some(pid) = self.paused_pid.take() {
+            let _ = resume_process(pid);
+        }
+    }
+
+    fn toggle_pause_target(&mut self) {
+        let Some(pid) = self.selected_pid else {
+            self.money_status_banner =
+                Some((self.lang.no_process_selected_err().to_string(), true));
+            return;
+        };
+
+        if self.paused_pid == Some(pid) {
+            match resume_process(pid) {
+                Ok(()) => {
+                    self.paused_pid = None;
+                    self.money_status_banner = None;
+                }
+                Err(err) => {
+                    self.paused_pid = None;
+                    self.money_status_banner = Some((err.to_string(), true));
+                }
+            }
+        } else {
+            self.ensure_target_resumed();
+            match pause_process(pid) {
+                Ok(()) => {
+                    self.paused_pid = Some(pid);
+                    self.money_status_banner = None;
+                }
+                Err(err) => {
+                    self.money_status_banner = Some((err.to_string(), true));
+                }
+            }
+        }
+    }
+
+    fn start_money_scan(&mut self) {
+        if self.active_money_job.is_some() {
+            return;
+        }
+        let Some(io) = self.current_io() else {
+            self.money_status_banner =
+                Some((self.lang.no_process_selected_err().to_string(), true));
+            return;
+        };
+
+        let (range, approx_center) = match self.money_mode {
+            MoneyScanMode::ApproxValue => {
+                match parse_currency_input(&self.money_value_input, self.money_behavior) {
+                    Ok(parsed) => (Some((parsed.min, parsed.max)), Some(parsed.center)),
+                    Err(_) => {
+                        self.money_status_banner =
+                            Some((self.lang.money_invalid_input_err().to_string(), true));
+                        return;
+                    }
+                }
+            }
+            MoneyScanMode::AutoDetectNoNumber => (None, None),
+        };
+
+        let cfg = MoneyDiscoveryConfig {
+            mode: self.money_mode,
+            behavior: self.money_behavior,
+            range,
+            approx_center,
+            include_cents: self.money_include_cents,
+            chunk_size: self.chunk_size_kb * 1024,
+            batch_window_ms: 220,
+            approx_kinetic_window_ms: 1200,
+            num_threads: Some(self.rayon_threads),
+        };
+
+        let mut session = std::mem::take(&mut self.money_session);
+        let progress = Arc::new(ScanProgressTracker::new());
+        let progress_worker = Arc::clone(&progress);
+        let (tx, rx) = bounded(1);
+
+        std::thread::spawn(move || {
+            let res = session.discover_with_progress(&io, &cfg, &progress_worker);
+            let _ = tx.send((session, res));
+        });
+
+        self.active_money_job = Some(ActiveMoneyJob {
+            progress,
+            result_rx: rx,
+        });
+        self.money_progress_ratio = 0.02;
+        self.money_anim_progress_ratio = 0.02;
+        self.money_shimmer_started = None;
+        self.money_telemetry_text = self.lang.scanning_status().to_string();
+        self.money_status_banner = None;
+        self.money_quick_set_inputs.clear();
+    }
+
+    fn reset_money_scan(&mut self) {
+        if let Some(job) = self.active_money_job.take() {
+            job.progress.cancel();
+        }
+        self.money_session.clear();
+        self.money_progress_ratio = 0.0;
+        self.money_anim_progress_ratio = 0.0;
+        self.money_shimmer_started = None;
+        self.money_telemetry_text.clear();
+        self.money_status_banner = None;
+        self.money_quick_set_inputs.clear();
+    }
+
+    fn poll_active_money_job(&mut self) {
+        let mut completed = None;
+        if let Some(job) = self.active_money_job.as_ref() {
+            let (scanned, total) = job.progress.snapshot();
+            if total > 0 {
+                self.money_progress_ratio =
+                    (scanned as f64 / total as f64).clamp(0.02, 0.99) as f32;
+                let pct = (self.money_progress_ratio * 100.0).round() as u32;
+                self.money_telemetry_text = format!(
+                    "{} {}% ({} / {})",
+                    self.lang.scanning_status(),
+                    pct,
+                    format_bytes_volume(scanned),
+                    format_bytes_volume(total)
+                );
+            }
+            if let Ok(done) = job.result_rx.try_recv() {
+                completed = Some(done);
+            }
+        }
+
+        if let Some((session, res)) = completed {
+            self.active_money_job = None;
+            self.money_session = session;
+            self.last_money_live_tick = Instant::now();
+            self.last_money_resort = Instant::now();
+            self.money_lock_order = false;
+            match res {
+                Ok(telem) => {
+                    self.money_progress_ratio = if telem.cancelled {
+                        telem.progress_ratio()
+                    } else {
+                        1.0
+                    };
+                    if !telem.cancelled {
+                        self.money_shimmer_started = Some(Instant::now());
+                    }
+                    self.money_telemetry_text = telem.summary_text();
+                    if telem.cancelled {
+                        self.money_status_banner =
+                            Some((self.lang.scan_cancelled_info().to_string(), false));
+                    } else if self.money_session.fell_back_to_static() {
+                        self.money_status_banner =
+                            Some((self.lang.money_no_moving_warning().to_string(), true));
+                    } else {
+                        self.money_status_banner = None;
+                    }
+                }
+                Err(err) => {
+                    self.money_progress_ratio = 0.0;
+                    self.money_telemetry_text.clear();
+                    self.money_status_banner = Some((err.to_string(), true));
+                }
+            }
+        }
+    }
+
+    fn tick_money_live_tracker(&mut self) {
+        if self.active_money_job.is_some()
+            || self.money_session.candidates().is_empty()
+            || self.paused_pid.is_some()
+        {
+            return;
+        }
+        // Campionamento adattivo: rapido con pochi candidati, più disteso se il pool iniziale è molto ampio
+        let n_cands = self.money_session.candidates().len();
+        let interval_ms = if n_cands > 40_000 {
+            650
+        } else if n_cands > 10_000 {
+            400
+        } else if self.money_session.total_ticks() < 12 {
+            200
+        } else {
+            280
+        };
+        if self.last_money_live_tick.elapsed() < Duration::from_millis(interval_ms) {
+            return;
+        }
+        self.last_money_live_tick = Instant::now();
+
+        if let Some(io) = self.current_io() {
+            // Riordina al massimo ogni 2.5s e MAI mentre il cursore è sulla tabella o l'ordine è bloccato!
+            let allow_resort = !self.money_lock_order
+                && !self.money_table_interacted
+                && self.last_money_resort.elapsed() >= Duration::from_millis(2500);
+            let _ = self.money_session.sample_live_tick(&io, allow_resort);
+            if allow_resort {
+                self.last_money_resort = Instant::now();
+            }
+        }
+    }
+
+    fn add_money_candidate_to_cheat_list(&mut self, cand: &MoneyCandidate) {
+        if self
+            .cheat_entries
+            .iter()
+            .any(|e| e.address == cand.address && e.value_type == cand.value_type)
+        {
+            self.money_status_banner =
+                Some((self.lang.already_in_cheat_list_info().to_string(), false));
+            return;
+        }
+
+        let raw_val = cand.current_value * cand.scale;
+        let value_text = match cand.value_type {
+            ValueType::U32 => format!("{}", raw_val.round() as u32),
+            ValueType::U64 => format!("{}", raw_val.round() as u64),
+            ValueType::F32 => format!("{:.2}", raw_val as f32),
+            ValueType::F64 => format!("{:.2}", raw_val),
+            _ => format!("{:.0}", raw_val.round()),
+        };
+        let desc = if (cand.scale - 100.0).abs() < 0.5 {
+            format!("Money x100 (0x{:X})", cand.address)
+        } else {
+            format!("Money (0x{:X})", cand.address)
+        };
+
+        let id = self.next_cheat_id;
+        self.next_cheat_id += 1;
+        self.cheat_entries.push(CheatEntry {
+            id,
+            active: false,
+            description: desc,
+            address: cand.address,
+            value_type: cand.value_type,
+            value_text,
+            value_dirty: false,
+            hotkey: format!("Ctrl+F{}", ((id - 1) % 12) + 1),
+            accent_cyan: true,
+        });
+        self.sync_freezer();
+        self.money_status_banner = Some((self.lang.money_added_to_cheat_list(cand.address), false));
     }
 
     fn step_animations(&mut self) -> bool {
@@ -378,11 +689,26 @@ impl OxideScanApp {
             self.anim_progress_ratio = self.progress_ratio;
         }
 
+        let d_mprog = self.money_progress_ratio - self.money_anim_progress_ratio;
+        if d_mprog.abs() > 0.002 {
+            self.money_anim_progress_ratio += d_mprog * k_prog;
+            animating = true;
+        } else {
+            self.money_anim_progress_ratio = self.money_progress_ratio;
+        }
+
         if let Some(started) = self.scan_shimmer_started {
             if started.elapsed() < Duration::from_millis(650) {
                 animating = true;
             } else {
                 self.scan_shimmer_started = None;
+            }
+        }
+        if let Some(started) = self.money_shimmer_started {
+            if started.elapsed() < Duration::from_millis(650) {
+                animating = true;
+            } else {
+                self.money_shimmer_started = None;
             }
         }
 
@@ -420,12 +746,15 @@ impl OxideScanApp {
         if let Some(job) = self.active_scan.take() {
             job.progress.cancel();
         }
+        // Riprende sempre un eventuale processo precedente lasciato in pausa (SIGCONT)
+        self.ensure_target_resumed();
         // Sicurezza critica: disattiva eventuali freeze attivi del processo precedente prima di cambiare PID
         if self.selected_pid != Some(pid) {
             for entry in &mut self.cheat_entries {
                 entry.active = false;
             }
             self.sync_freezer();
+            self.reset_money_scan();
         }
         self.selected_pid = Some(pid);
         self.freezer.set_pid(Some(pid));
@@ -956,6 +1285,7 @@ impl OxideScanApp {
             &mut self.icon_cache,
             self.has_active_scan,
             is_scanning,
+            true,
             ptrace_warn.as_deref(),
             &mut self.is_maximized,
         );
@@ -1243,6 +1573,201 @@ impl OxideScanApp {
                 }
             }
             self.sync_freezer();
+        }
+    }
+
+    fn show_money_scan_view(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let ptrace_warn = if self.ptrace_status.can_inspect_other_processes() {
+            None
+        } else {
+            Some(
+                self.lang
+                    .limited_permissions_tooltip(self.ptrace_status.scope),
+            )
+        };
+        let current_proc_label = if self.selected_pid.is_some() {
+            self.selected_process_label.clone()
+        } else {
+            self.lang.select_process_prompt().to_string()
+        };
+        let selected_entry = self
+            .selected_pid
+            .and_then(|pid| self.process_entries.iter().find(|e| e.info.pid == pid))
+            .cloned();
+        let is_scanning = self.active_money_job.is_some();
+
+        let picker_action = show_header_and_process_picker(
+            ui,
+            ctx,
+            self.lang,
+            selected_entry.as_ref(),
+            self.selected_pid,
+            &current_proc_label,
+            &mut self.icon_cache,
+            false,
+            is_scanning,
+            false,
+            ptrace_warn.as_deref(),
+            &mut self.is_maximized,
+        );
+
+        if picker_action.toggle_picker_clicked {
+            self.show_process_picker = !self.show_process_picker;
+            if self.show_process_picker {
+                self.refresh_process_list();
+                self.picker_highlighted_pid = self.selected_pid;
+                self.picker_just_opened = true;
+            }
+        }
+        if picker_action.refresh_requested {
+            self.refresh_process_list();
+        }
+        if picker_action.open_maps_clicked {
+            if let Some(io) = self.current_io() {
+                if let Ok(regs) = io.regions() {
+                    self.regions = regs;
+                }
+            }
+            self.show_maps_window = true;
+        }
+        if picker_action.open_settings_clicked {
+            self.active_tab = SidebarTab::Settings;
+        }
+
+        ui.add_space(6.0);
+
+        let prev_behavior = self.money_behavior;
+        let telem_str = if self.money_telemetry_text.is_empty() {
+            self.lang.idle_telemetry().to_string()
+        } else {
+            self.money_telemetry_text.clone()
+        };
+        let shimmer_t = self
+            .money_shimmer_started
+            .map(|s| (s.elapsed().as_secs_f32() / 0.65).clamp(0.0, 1.0));
+        let is_paused = self.selected_pid.is_some() && self.paused_pid == self.selected_pid;
+
+        let action = show_money_scan_panel(
+            ui,
+            self.lang,
+            self.selected_pid.is_some(),
+            is_scanning,
+            is_paused,
+            &mut self.money_mode,
+            &mut self.money_behavior,
+            &mut self.money_value_input,
+            &mut self.money_include_cents,
+            self.money_session.watch_for_spend(),
+            self.money_lock_order,
+            self.money_anim_progress_ratio,
+            shimmer_t,
+            &telem_str,
+            self.money_status_banner.as_ref(),
+            self.money_session.candidates(),
+            &mut self.money_quick_set_inputs,
+        );
+        self.money_table_interacted = action.table_interacted;
+
+        if self.money_behavior != prev_behavior {
+            self.money_session.set_behavior(self.money_behavior);
+        }
+        if action.start_scan {
+            self.start_money_scan();
+        }
+        if action.cancel_scan {
+            if let Some(job) = self.active_money_job.as_ref() {
+                job.progress.cancel();
+            }
+        }
+        if action.toggle_pause_game {
+            self.toggle_pause_target();
+        }
+        if action.toggle_watch_spend {
+            let next = !self.money_session.watch_for_spend();
+            self.money_session.set_watch_for_spend(next);
+            self.last_money_resort = Instant::now();
+        }
+        if action.toggle_lock_order {
+            self.money_lock_order = !self.money_lock_order;
+        }
+        if action.sort_now {
+            self.money_session.sort_candidates_now();
+            self.last_money_resort = Instant::now();
+        }
+        if action.refine_dropped {
+            if let Some(io) = self.current_io() {
+                let _ = self.money_session.sample_live_tick(&io, true);
+            }
+            self.money_session.refine_dropped();
+            self.last_money_resort = Instant::now();
+        }
+        if action.refine_growing {
+            if let Some(io) = self.current_io() {
+                let _ = self.money_session.sample_live_tick(&io, true);
+            }
+            self.money_session.refine_increased();
+            self.last_money_resort = Instant::now();
+        }
+        if action.refine_unchanged {
+            if let Some(io) = self.current_io() {
+                let _ = self.money_session.sample_live_tick(&io, true);
+            }
+            self.money_session.refine_unchanged();
+            self.last_money_resort = Instant::now();
+        }
+        if action.refine_by_value {
+            match parse_narrow_range(&self.money_value_input) {
+                Ok((min, max)) => {
+                    if let Some(io) = self.current_io() {
+                        let _ = self.money_session.sample_live_tick(&io, false);
+                    }
+                    self.money_session.refine_by_range(min, max);
+                    self.last_money_resort = Instant::now();
+                    self.money_status_banner = None;
+                }
+                Err(_) => {
+                    self.money_status_banner =
+                        Some((self.lang.money_invalid_input_err().to_string(), true));
+                }
+            }
+        }
+        if action.reset_session {
+            self.reset_money_scan();
+        }
+        if let Some(addr) = action.copy_address {
+            ctx.copy_text(format!("0x{:X}", addr));
+        }
+        if let Some((addr, vt, scale, val_str)) = action.write_candidate {
+            match parse_currency_number(&val_str) {
+                Some(logical_val) => match encode_scaled_money_bytes(logical_val, vt, scale) {
+                    Ok(bytes) => {
+                        if let Some(io) = self.current_io() {
+                            match io.write_all(addr, &bytes) {
+                                Ok(()) => {
+                                    self.money_status_banner = Some((
+                                        self.lang.money_wrote_value(addr, val_str.trim()),
+                                        false,
+                                    ));
+                                    let _ = self.money_session.sample_live_tick(&io, false);
+                                }
+                                Err(err) => {
+                                    self.money_status_banner = Some((err.to_string(), true));
+                                }
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        self.money_status_banner = Some((err.to_string(), true));
+                    }
+                },
+                None => {
+                    self.money_status_banner =
+                        Some((self.lang.money_invalid_input_err().to_string(), true));
+                }
+            }
+        }
+        if let Some(cand) = action.add_to_cheat_list {
+            self.add_money_candidate_to_cheat_list(&cand);
         }
     }
 
@@ -1656,33 +2181,135 @@ enum FirstScanParams {
     },
 }
 
+impl Drop for OxideScanApp {
+    fn drop(&mut self) {
+        self.ensure_target_resumed();
+    }
+}
+
 impl eframe::App for OxideScanApp {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         [0.0, 0.0, 0.0, 0.0]
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.ensure_target_resumed();
         self.persist_config();
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // Sincronizza lo stato di massimizzazione con il window manager
-        if let Some(actual_max) = ctx.input(|i| i.viewport().maximized) {
-            self.is_maximized = actual_max;
+        // 1. Legge geometria finestra e rileva immediatamente qualsiasi cambio dimensione
+        let (screen_size, inner_rect, outer_rect, actual_max) = ctx.input(|i| {
+            let vp = i.viewport();
+            (
+                i.screen_rect().size(),
+                vp.inner_rect,
+                vp.outer_rect,
+                vp.maximized,
+            )
+        });
+
+        let prev_maximized = self.is_maximized;
+        if let Some(max_flag) = actual_max {
+            self.is_maximized = max_flag;
+        }
+        if self.is_maximized != prev_maximized {
+            self.window_config_dirty_since = Some(Instant::now());
+        }
+
+        // Fast-path anti-stretching/tearing durante il resize:
+        // al cambio dimensione scarta subito la cache layout di 1 frame (request_discard sul pass 0)
+        // così TableBuilder, ScrollArea e grafici si ridisegnano esattamente nella nuova dimensione
+        // nello stesso frame, senza ritardi né strappi visivi.
+        let size_changed = (screen_size - self.last_viewport_size).length_sq() > 0.25;
+        if size_changed {
+            self.last_viewport_size = screen_size;
+            self.resizing_until = Some(Instant::now() + Duration::from_millis(200));
+            self.anim_left_col_ratio = self.left_col_ratio;
+            self.anim_footer_ratio = self.footer_ratio;
+            if ctx.cumulative_pass_nr() == 0 {
+                ctx.request_discard("window_resized");
+            }
+            ctx.request_repaint();
+        }
+
+        let is_resizing = self
+            .resizing_until
+            .map(|until| Instant::now() < until)
+            .unwrap_or(false);
+        if !is_resizing {
+            self.resizing_until = None;
+        }
+
+        // Registra la dimensione e posizione esatta della finestra (solo quando non massimizzata)
+        if !self.is_maximized {
+            if let Some(ir) = inner_rect {
+                let w = ir.width().round();
+                let h = ir.height().round();
+                if w >= MIN_WINDOW_WIDTH
+                    && h >= MIN_WINDOW_HEIGHT
+                    && ((w - self.window_width).abs() >= 1.0
+                        || (h - self.window_height).abs() >= 1.0)
+                {
+                    self.window_width = w;
+                    self.window_height = h;
+                    self.window_config_dirty_since = Some(Instant::now());
+                }
+            }
+            if let Some(or) = outer_rect {
+                let x = or.min.x.round();
+                let y = or.min.y.round();
+                if x.is_finite() && y.is_finite() {
+                    let changed_pos = self
+                        .window_x
+                        .map(|px| (px - x).abs() >= 2.0)
+                        .unwrap_or(true)
+                        || self
+                            .window_y
+                            .map(|py| (py - y).abs() >= 2.0)
+                            .unwrap_or(true);
+                    if changed_pos {
+                        self.window_x = Some(x);
+                        self.window_y = Some(y);
+                        self.window_config_dirty_since = Some(Instant::now());
+                    }
+                }
+            }
         }
 
         self.icon_cache.begin_frame();
         self.poll_active_scan();
+        self.poll_active_money_job();
         self.handle_global_hotkeys(ctx);
-        self.periodic_live_refresh();
+
+        // Durante il trascinamento dei bordi finestra sospendiamo le letture `/proc` non essenziali
+        // per mantenere il frame time sotto 0.5ms ed evitare qualsiasi lag di ridisegno.
+        if !is_resizing {
+            self.periodic_live_refresh();
+            self.tick_money_live_tracker();
+        }
 
         let animating = self.step_animations();
-        if self.config_dirty && !ctx.input(|i| i.pointer.primary_down()) {
+        let pointer_down = ctx.input(|i| i.pointer.primary_down());
+        let window_save_ready = self
+            .window_config_dirty_since
+            .map(|since| since.elapsed() >= Duration::from_millis(350))
+            .unwrap_or(false);
+        if (self.config_dirty || window_save_ready) && !pointer_down && !is_resizing {
             self.persist_config();
         }
 
-        let refresh_ms = if self.active_scan.is_some() || animating {
+        let money_live_active = self.active_tab == SidebarTab::MoneyScan
+            && !self.money_session.candidates().is_empty()
+            && self.paused_pid.is_none();
+        let refresh_ms = if is_resizing
+            || self.active_scan.is_some()
+            || self.active_money_job.is_some()
+            || animating
+        {
             16
+        } else if money_live_active {
+            50
         } else {
             80
         };
@@ -1699,7 +2326,7 @@ impl eframe::App for OxideScanApp {
                 egui::Frame::none().outer_margin(egui::Margin::same(if self.is_maximized {
                     0.0
                 } else {
-                    3.0
+                    4.0
                 })),
             )
             .show(ctx, |ui| {
@@ -1708,13 +2335,21 @@ impl eframe::App for OxideScanApp {
                 // Ridimensionamento fluido dai bordi e dagli angoli della finestra borderless
                 theme::handle_frameless_window_resize(ctx, full_rect, self.is_maximized);
 
+                // Lo stroke del bordo esterno viene disegnato su `full_rect.shrink(0.75)` SENZA
+                // tagliarlo con `set_clip_rect(full_rect)`, così tutti i 4 lati e i 4 angoli arrotondati
+                // risultano sempre nitidi e perfettamente simmetrici.
+                let border_rect = if self.is_maximized {
+                    full_rect
+                } else {
+                    full_rect.shrink(0.75)
+                };
                 ui.painter()
-                    .rect_filled(full_rect, outer_rounding, theme::BG_PRIMARY);
+                    .rect_filled(border_rect, outer_rounding, theme::BG_PRIMARY);
 
                 let sidebar_w = 120.0;
                 let sidebar_rect = egui::Rect::from_min_size(
-                    full_rect.min,
-                    Vec2::new(sidebar_w, full_rect.height()),
+                    border_rect.min,
+                    Vec2::new(sidebar_w, border_rect.height()),
                 );
                 let sidebar_rounding = if self.is_maximized {
                     Rounding::ZERO
@@ -1734,58 +2369,71 @@ impl eframe::App for OxideScanApp {
                     Stroke::new(1.0_f32, theme::BORDER_SUBTLE),
                 );
 
-                // Layout interno: Sidebar compatta a sinistra + Contenuto a destra
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing = Vec2::ZERO;
+                // Layout interno clippato con margine interno rispetto al bordo arrotondato
+                let inner_clip = border_rect.shrink(1.0);
+                ui.allocate_ui_with_layout(
+                    full_rect.size(),
+                    egui::Layout::left_to_right(egui::Align::Min),
+                    |ui| {
+                        ui.set_clip_rect(inner_clip);
+                        ui.spacing_mut().item_spacing = Vec2::ZERO;
 
-                    // Colonna Sidebar (120px)
-                    ui.allocate_ui_with_layout(
-                        Vec2::new(sidebar_w, full_rect.height()),
-                        egui::Layout::top_down(egui::Align::Center),
-                        |ui| {
-                            ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
-                            ui.set_min_size(Vec2::new(sidebar_w, full_rect.height()));
-                            ui.set_max_size(Vec2::new(sidebar_w, full_rect.height()));
-                            egui::Frame::none()
-                                .inner_margin(egui::Margin::symmetric(8.0, 8.0))
-                                .show(ui, |ui| {
-                                    show_sidebar(
-                                        ui,
-                                        &mut self.active_tab,
-                                        self.lang,
-                                        self.logo_texture.as_ref(),
-                                    );
-                                });
-                        },
-                    );
+                        // Colonna Sidebar (120px)
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(sidebar_w, full_rect.height()),
+                            egui::Layout::top_down(egui::Align::Center),
+                            |ui| {
+                                ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
+                                ui.set_min_size(Vec2::new(sidebar_w, full_rect.height()));
+                                ui.set_max_size(Vec2::new(sidebar_w, full_rect.height()));
+                                egui::Frame::none()
+                                    .inner_margin(egui::Margin::symmetric(8.0, 8.0))
+                                    .show(ui, |ui| {
+                                        show_sidebar(
+                                            ui,
+                                            &mut self.active_tab,
+                                            self.lang,
+                                            self.logo_texture.as_ref(),
+                                        );
+                                    });
+                            },
+                        );
 
-                    // Area principale a destra con margine interno sicuro
-                    let content_w = (full_rect.width() - sidebar_w).max(400.0);
-                    ui.allocate_ui_with_layout(
-                        Vec2::new(content_w, full_rect.height()),
-                        egui::Layout::top_down(egui::Align::Min),
-                        |ui| {
-                            ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
-                            egui::Frame::none()
-                                .inner_margin(egui::Margin::symmetric(14.0, 10.0))
-                                .show(ui, |ui| {
-                                    ui.set_width((content_w - 28.0).max(360.0));
-                                    ui.set_height((full_rect.height() - 20.0).max(360.0));
-                                    match self.active_tab {
-                                        SidebarTab::Home => self.show_home_view(ui, ctx),
-                                        SidebarTab::Settings => self.show_settings_view(ui, ctx),
-                                    }
-                                });
-                        },
-                    );
-                });
-
-                // Bordo arrotondato esterno sopra tutto per una finitura perfetta
-                ui.painter().rect_stroke(
-                    full_rect,
-                    outer_rounding,
-                    Stroke::new(1.5_f32, theme::BORDER_WINDOW),
+                        // Area principale a destra con margine interno sicuro
+                        let content_w = (full_rect.width() - sidebar_w).max(400.0);
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(content_w, full_rect.height()),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
+                                egui::Frame::none()
+                                    .inner_margin(egui::Margin::symmetric(14.0, 10.0))
+                                    .show(ui, |ui| {
+                                        ui.set_width((content_w - 28.0).max(360.0));
+                                        ui.set_height((full_rect.height() - 20.0).max(360.0));
+                                        match self.active_tab {
+                                            SidebarTab::Home => self.show_home_view(ui, ctx),
+                                            SidebarTab::MoneyScan => {
+                                                self.show_money_scan_view(ui, ctx)
+                                            }
+                                            SidebarTab::Settings => {
+                                                self.show_settings_view(ui, ctx)
+                                            }
+                                        }
+                                    });
+                            },
+                        );
+                    },
                 );
+
+                // Bordo arrotondato esterno sopra tutto (non clippato, 1.5px simmetrici su tutti i 4 lati)
+                if !self.is_maximized {
+                    ui.painter().rect_stroke(
+                        border_rect,
+                        outer_rounding,
+                        Stroke::new(1.5_f32, theme::BORDER_WINDOW),
+                    );
+                }
             });
 
         // Modale Selettore Processi in stile Cheat Engine (centrata, con icone reali, ricerca live e auto-refresh ogni 1.5s)

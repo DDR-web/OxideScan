@@ -25,6 +25,8 @@ pub struct ProcessInfo {
     pub is_game: bool,
     /// Indica se il processo appartiene all'utente corrente ed è verosimilmente un'app interattiva/utente.
     pub is_user_app: bool,
+    /// Memoria fisica residente (`VmRSS` in byte letta da `/proc/[pid]/statm`) per distinguere il gioco reale dai launcher stub.
+    pub rss_bytes: u64,
 }
 
 impl ProcessInfo {
@@ -403,6 +405,8 @@ pub fn list_processes() -> Result<Vec<ProcessInfo>> {
             && !is_wine_system_exe(&name_lower)
             && (is_game || env_meta.has_display);
 
+        let rss_bytes = read_process_rss_bytes(&proc_dir);
+
         processes.push(ProcessInfo {
             pid,
             name,
@@ -413,6 +417,7 @@ pub fn list_processes() -> Result<Vec<ProcessInfo>> {
             wine_exe_path,
             is_game,
             is_user_app,
+            rss_bytes,
         });
     }
 
@@ -420,11 +425,30 @@ pub fn list_processes() -> Result<Vec<ProcessInfo>> {
     Ok(processes)
 }
 
+fn read_process_rss_bytes(proc_dir: &Path) -> u64 {
+    let Ok(statm) = fs::read_to_string(proc_dir.join("statm")) else {
+        return 0;
+    };
+    let resident_pages = statm
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(0);
+    #[cfg(target_os = "linux")]
+    let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE).max(4096) as u64 };
+    #[cfg(not(target_os = "linux"))]
+    let page_size = 4096u64;
+    resident_pages.saturating_mul(page_size)
+}
+
 fn resolve_process_name(comm: &str, argv0: Option<&str>) -> String {
     if let Some(arg0) = argv0 {
         // Supporta sia percorsi POSIX (/) che Wine/Proton (\)
         let base = arg0.rsplit(['/', '\\']).next().unwrap_or(arg0).trim();
-        if !base.is_empty() && (comm.is_empty() || base.starts_with(comm)) {
+        let is_win_exe = base.to_ascii_lowercase().ends_with(".exe");
+        // Nei giochi Unreal Engine / Unity sotto Proton/Wine il thread principale viene spesso
+        // rinominato in `GameThread` o `MainThread`: in quel caso preferiamo SEMPRE il vero nome `.exe`!
+        if !base.is_empty() && (is_win_exe || comm.is_empty() || base.starts_with(comm)) {
             return base.to_string();
         }
     }
@@ -456,6 +480,56 @@ pub fn filter_processes(processes: &[ProcessInfo], query: &str) -> Vec<ProcessIn
         })
         .cloned()
         .collect()
+}
+
+/// Sospende temporaneamente un processo Linux (`SIGSTOP`) per congelare valori troppo veloci.
+pub fn pause_process(pid: u32) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        use nix::errno::Errno;
+        use nix::sys::signal::{kill, Signal};
+        use nix::unistd::Pid;
+
+        kill(Pid::from_raw(pid as i32), Signal::SIGSTOP).map_err(|errno| match errno {
+            Errno::ESRCH => crate::error::CoreError::ProcessNotFound(pid),
+            Errno::EPERM => crate::error::CoreError::PermissionDenied {
+                pid,
+                ptrace_scope: check_ptrace_scope().scope,
+            },
+            other => crate::error::CoreError::Io(std::io::Error::from_raw_os_error(other as i32)),
+        })
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = pid;
+        Err(crate::error::CoreError::InvalidScanOperation(
+            "Process pause is only supported on Linux".to_string(),
+        ))
+    }
+}
+
+/// Riprende un processo Linux precedentemente sospeso (`SIGCONT`).
+pub fn resume_process(pid: u32) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        use nix::errno::Errno;
+        use nix::sys::signal::{kill, Signal};
+        use nix::unistd::Pid;
+
+        kill(Pid::from_raw(pid as i32), Signal::SIGCONT).map_err(|errno| match errno {
+            Errno::ESRCH => crate::error::CoreError::ProcessNotFound(pid),
+            Errno::EPERM => crate::error::CoreError::PermissionDenied {
+                pid,
+                ptrace_scope: check_ptrace_scope().scope,
+            },
+            other => crate::error::CoreError::Io(std::io::Error::from_raw_os_error(other as i32)),
+        })
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = pid;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -521,6 +595,19 @@ mod tests {
     }
 
     #[test]
+    fn resolves_unreal_gamethread_to_real_exe_name() {
+        assert_eq!(
+            resolve_process_name(
+                "GameThread",
+                Some(
+                    r"S:\steamapps\common\DataCenter Tycoon\AITycoon\Binaries\Win64\AITycoon-Win64-Shipping.exe"
+                )
+            ),
+            "AITycoon-Win64-Shipping.exe"
+        );
+    }
+
+    #[test]
     fn filters_processes_by_name_or_pid_case_insensitively() {
         let sample = vec![
             ProcessInfo {
@@ -533,6 +620,7 @@ mod tests {
                 wine_exe_path: None,
                 is_game: true,
                 is_user_app: true,
+                rss_bytes: 900 * 1024 * 1024,
             },
             ProcessInfo {
                 pid: 4210,
@@ -544,6 +632,7 @@ mod tests {
                 wine_exe_path: None,
                 is_game: false,
                 is_user_app: true,
+                rss_bytes: 400 * 1024 * 1024,
             },
         ];
 

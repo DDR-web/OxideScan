@@ -632,4 +632,352 @@ impl Language {
             Language::English => "Address is already in the Cheat List.",
         }
     }
+
+    // --- Money Scan / Scan Soldi ---
+
+    pub fn money_scan_nav(&self) -> &'static str {
+        match self {
+            Language::Italian => "Scan Soldi",
+            Language::English => "Money Scan",
+        }
+    }
+
+    pub fn money_scan_nav_tooltip(&self) -> &'static str {
+        match self {
+            Language::Italian => {
+                "Trova valute e soldi che cambiano troppo velocemente o mostrati in K/M/B"
+            }
+            Language::English => {
+                "Find fast-moving game currency and abbreviated K/M/B counters automatically"
+            }
+        }
+    }
+
+    pub fn money_scan_title(&self) -> &'static str {
+        match self {
+            Language::Italian => "Scan Soldi Cinetico",
+            Language::English => "Kinetic Money Scanner",
+        }
+    }
+
+    pub fn money_scan_subtitle(&self) -> &'static str {
+        match self {
+            Language::Italian => {
+                "Individua valute che scorrono velocissime filtrando automaticamente timer, FPS e indirizzi statici."
+            }
+            Language::English => {
+                "Tracks rapidly changing currency in real time while filtering out engine timers, FPS counters, and static memory."
+            }
+        }
+    }
+
+    pub fn money_mode_approx(&self) -> &'static str {
+        match self {
+            Language::Italian => "Valore Approssimativo",
+            Language::English => "Approx Value",
+        }
+    }
+
+    pub fn money_mode_auto(&self) -> &'static str {
+        match self {
+            Language::Italian => "Automatico (Senza Numero)",
+            Language::English => "Auto-Detect (No Number)",
+        }
+    }
+
+    pub fn money_behavior_label(&self) -> &'static str {
+        match self {
+            Language::Italian => "Andamento:",
+            Language::English => "Behavior:",
+        }
+    }
+
+    pub fn money_behavior_growing(&self) -> &'static str {
+        match self {
+            Language::Italian => "Cresce veloce",
+            Language::English => "Growing fast",
+        }
+    }
+
+    pub fn money_behavior_decreasing(&self) -> &'static str {
+        match self {
+            Language::Italian => "Scende",
+            Language::English => "Decreasing",
+        }
+    }
+
+    pub fn money_behavior_fluctuating(&self) -> &'static str {
+        match self {
+            Language::Italian => "Oscilla",
+            Language::English => "Fluctuating",
+        }
+    }
+
+    pub fn money_behavior_steady(&self) -> &'static str {
+        match self {
+            Language::Italian => "Stabile / Lento",
+            Language::English => "Steady / Slow",
+        }
+    }
+
+    pub fn money_input_hint(&self) -> &'static str {
+        match self {
+            Language::Italian => "Es. 15K, 1.4M, 12000-15000...",
+            Language::English => "e.g. 15K, 1.4M, 12000-15000...",
+        }
+    }
+
+    pub fn money_include_cents(&self) -> &'static str {
+        match self {
+            Language::Italian => "Includi centesimi (x100)",
+            Language::English => "Include cents (x100)",
+        }
+    }
+
+    pub fn money_include_cents_tooltip(&self) -> &'static str {
+        match self {
+            Language::Italian => {
+                "Trova anche giochi che salvano i soldi moltiplicati per 100 (es. 12.50€ -> 1250)."
+            }
+            Language::English => {
+                "Also detect games that store currency scaled by 100 (e.g. $12.50 stored as 1250)."
+            }
+        }
+    }
+
+    pub fn money_start_btn(&self) -> &'static str {
+        match self {
+            Language::Italian => "Avvia Scan Soldi",
+            Language::English => "Start Money Scan",
+        }
+    }
+
+    pub fn money_stop_btn(&self) -> &'static str {
+        match self {
+            Language::Italian => "Ferma",
+            Language::English => "Stop",
+        }
+    }
+
+    pub fn money_pause_game_btn(&self, paused: bool) -> &'static str {
+        match (self, paused) {
+            (Language::Italian, false) => "Pausa Gioco",
+            (Language::Italian, true) => "Riprendi Gioco",
+            (Language::English, false) => "Pause Game",
+            (Language::English, true) => "Resume Game",
+        }
+    }
+
+    pub fn money_pause_game_tooltip(&self, paused: bool) -> &'static str {
+        match (self, paused) {
+            (Language::Italian, false) => {
+                "Congela temporaneamente il processo (SIGSTOP) per leggere con calma. Riprende automaticamente alla chiusura."
+            }
+            (Language::Italian, true) => "Sblocca subito il processo (SIGCONT).",
+            (Language::English, false) => {
+                "Temporarily suspend target process (SIGSTOP) to inspect fast counters. Auto-resumes safely on exit."
+            }
+            (Language::English, true) => "Resume target process immediately (SIGCONT).",
+        }
+    }
+
+    pub fn money_paused_banner(&self) -> &'static str {
+        match self {
+            Language::Italian => {
+                "PROCESSO IN PAUSA (SIGSTOP) — premi 'Riprendi Gioco' quando hai finito."
+            }
+            Language::English => "PROCESS PAUSED (SIGSTOP) — click 'Resume Game' when ready.",
+        }
+    }
+
+    pub fn money_auto_hint(&self) -> &'static str {
+        match self {
+            Language::Italian => {
+                "Nessun numero necessario: OxideScan legge la RAM a blocchi e isola da solo i contatori in movimento."
+            }
+            Language::English => {
+                "No number needed: OxideScan scans RAM in rolling batches and isolates moving currency automatically."
+            }
+        }
+    }
+
+    pub fn money_tracking_status(&self, count: usize) -> String {
+        match self {
+            Language::Italian => format!("Monitoraggio live: {} candidati", count),
+            Language::English => format!("Live tracking: {} candidates", count),
+        }
+    }
+
+    pub fn money_watch_spend_btn(&self) -> &'static str {
+        match self {
+            Language::Italian => "Rileva Spesa",
+            Language::English => "Watch for Spend",
+        }
+    }
+
+    pub fn money_watch_spend_tooltip(&self) -> &'static str {
+        match self {
+            Language::Italian => {
+                "Attiva e poi compra qualcosa nel gioco: il candidato che cala di colpo salirà al 1° posto (99%)."
+            }
+            Language::English => {
+                "Enable this, then spend any amount in-game: the matching address that drops jumps straight to #1 (99%)."
+            }
+        }
+    }
+
+    pub fn money_refine_dropped(&self) -> &'static str {
+        match self {
+            Language::Italian => "Appena sceso",
+            Language::English => "Just Dropped",
+        }
+    }
+
+    pub fn money_refine_growing(&self) -> &'static str {
+        match self {
+            Language::Italian => "In crescita",
+            Language::English => "Still Growing",
+        }
+    }
+
+    pub fn money_refine_unchanged(&self) -> &'static str {
+        match self {
+            Language::Italian => "Fermo",
+            Language::English => "Unchanged",
+        }
+    }
+
+    pub fn money_refine_narrow(&self) -> &'static str {
+        match self {
+            Language::Italian => "Filtra per valore",
+            Language::English => "Narrow by Value",
+        }
+    }
+
+    pub fn money_reset_btn(&self) -> &'static str {
+        "Reset"
+    }
+
+    pub fn money_col_match(&self) -> &'static str {
+        match self {
+            Language::Italian => "Affidabilità",
+            Language::English => "Confidence",
+        }
+    }
+
+    pub fn money_col_rate(&self) -> &'static str {
+        match self {
+            Language::Italian => "Velocità",
+            Language::English => "Rate",
+        }
+    }
+
+    pub fn money_col_actions(&self) -> &'static str {
+        match self {
+            Language::Italian => "Modifica Rapida",
+            Language::English => "Quick Edit",
+        }
+    }
+
+    pub fn money_set_btn(&self) -> &'static str {
+        match self {
+            Language::Italian => "Imposta",
+            Language::English => "Set",
+        }
+    }
+
+    pub fn money_spend_badge(&self) -> &'static str {
+        match self {
+            Language::Italian => "SPESA!",
+            Language::English => "SPEND!",
+        }
+    }
+
+    pub fn money_timer_hint(&self) -> &'static str {
+        match self {
+            Language::Italian => "timer/FPS?",
+            Language::English => "timer/FPS?",
+        }
+    }
+
+    pub fn money_empty_hint(&self) -> &'static str {
+        match self {
+            Language::Italian => {
+                "Seleziona un gioco in alto, inserisci un valore approssimativo (es. 15K) o scegli 'Automatico' e premi Avvia Scan Soldi."
+            }
+            Language::English => {
+                "Select a game above, enter an approximate value (e.g. 15K) or pick 'Auto-Detect', then click Start Money Scan."
+            }
+        }
+    }
+
+    pub fn money_added_to_cheat_list(&self, addr: usize) -> String {
+        match self {
+            Language::Italian => format!("Indirizzo 0x{:X} aggiunto alla Cheat List!", addr),
+            Language::English => format!("Address 0x{:X} added to Cheat List!", addr),
+        }
+    }
+
+    pub fn money_wrote_value(&self, addr: usize, val: &str) -> String {
+        match self {
+            Language::Italian => format!("Valore {} scritto all'indirizzo 0x{:X}.", val, addr),
+            Language::English => format!("Wrote value {} to address 0x{:X}.", val, addr),
+        }
+    }
+
+    pub fn money_invalid_input_err(&self) -> &'static str {
+        match self {
+            Language::Italian => {
+                "Valore non valido — usa esempi come 1500, 14.3K, 2.5M o un range 10K-15K."
+            }
+            Language::English => {
+                "Invalid amount — use formats like 1500, 14.3K, 2.5M, or a range 10K-15K."
+            }
+        }
+    }
+
+    pub fn money_no_moving_warning(&self) -> &'static str {
+        match self {
+            Language::Italian => {
+                "Nessun valore in movimento rilevato in questo processo: assicurati che il gioco non sia in pausa e di aver scelto il processo con più RAM (es. -Win64-Shipping.exe)."
+            }
+            Language::English => {
+                "No changing values detected in this process: make sure the game is not paused and that you selected the largest-RAM game process (e.g. -Win64-Shipping.exe)."
+            }
+        }
+    }
+
+    pub fn money_lock_order_btn(&self, locked: bool) -> &'static str {
+        match (self, locked) {
+            (Language::Italian, false) => "Blocca Ordine",
+            (Language::Italian, true) => "Ordine Bloccato",
+            (Language::English, false) => "Lock Order",
+            (Language::English, true) => "Order Locked",
+        }
+    }
+
+    pub fn money_lock_order_tooltip(&self) -> &'static str {
+        match self {
+            Language::Italian => {
+                "Ferma il riordino automatico delle righe (si congela già da solo quando passi il mouse sulla tabella)."
+            }
+            Language::English => {
+                "Freeze automatic row re-sorting (order also auto-pauses while hovering the table)."
+            }
+        }
+    }
+
+    pub fn money_sort_now_btn(&self) -> &'static str {
+        match self {
+            Language::Italian => "Riordina",
+            Language::English => "Sort Now",
+        }
+    }
+
+    pub fn money_order_paused_hint(&self) -> &'static str {
+        match self {
+            Language::Italian => "(ordine fermo)",
+            Language::English => "(order paused)",
+        }
+    }
 }

@@ -40,14 +40,19 @@
   - Toggle real-time value freezing (`5 ms – 250 ms` configurable loop) with custom editable hotkeys (`Ctrl+F1..F12`, `Ctrl+H`, `Alt+Shift+...`).
   - Live refresh of unfrozen values and safe commit-on-Enter/blur editing (never writes partial keystrokes to RAM).
   - Automatically disables active freezes when switching target processes.
-- **Cheat Engine-Style Process Picker with Real Icons**:
-  - Dedicated centered **Process List** modal with **Applications & Games** and **All Processes** tabs, instant search by app/game name or PID (decimal & hex), and game badges.
+- **Kinetic Money Scanner (`Money Scan`)**:
+  - Dedicated sidebar tab built specifically for fast-moving or abbreviated (`14.3K`, `2.5M`, `1.2B`) game currencies where traditional exact scanning fails.
+  - **2-Pass Kinetic Discovery**: scans 100% of writable RAM in parallel (including 64-bit Unreal Engine 5 `Double` heaps at `0x7FF8...`) and isolates actively changing addresses in ~1.2s — plus an **Auto-Detect (No Number)** mode for counters moving too fast to read, and optional `×100` cents scaling.
+  - **Smart Anti-Noise Scoring & Spend Detection**: automatically penalizes engine timers (`1.0/s`, `1000/s`), FPS counters, oscillating render floats, and replicated engine swarms; **Watch for Spend** highlights clean spend drops (`95–99% SPEND!`).
+  - **Stable Live Table**: row order auto-pauses on hover/edit (with manual `Lock Order` / `Sort Now`), inline Quick Edit, 1-click `+ Cheat List`, and optional safe **Pause Game (`SIGSTOP`/`SIGCONT`)** with guaranteed auto-resume on exit.
+- **Cheat Engine-Style Process Picker with Real Icons & RAM Badges**:
+  - Dedicated centered **Process List** modal with **Applications & Games** and **All Processes** tabs, instant search by app/game name or PID (decimal & hex), **RAM (`VmRSS`) badges**, and RAM-descending game sorting so real engines (e.g. Unreal `-Win64-Shipping.exe`, resolved cleanly even when renamed to `GameThread`) always appear above tiny launcher stubs.
   - Resolves real application & game icons automatically on Linux: XDG `.desktop` + icon themes (PNG & SVG via `resvg`, Flatpak, Snap), **Steam / Proton** `librarycache` icons (`SteamAppId`), and **direct Windows PE `.exe` embedded icon extraction** (`RT_GROUP_ICON` / `RT_ICON`) for Wine/Proton/Lutris/Heroic games.
 - **Modern Frameless UI (`egui` / `eframe`)**:
-  - Dark teal & slate palette (`#0c1a1a`, cyan `#00FFD0`, amber `#FFAA33`), rounded frameless window with full edge/corner resizing and macOS-style window controls.
+  - Dark teal & slate palette (`#0c1a1a`, cyan `#00FFD0`, amber `#FFAA33`), rounded frameless window with crisp borders, tear-free Linux X11/Wayland resizing, and macOS-style window controls.
   - Fluid 60 FPS animations: smooth progress bar glide with completion shimmer wave, animated panel expansion, modal entrance transitions, and responsive hover states.
   - Real-time **Scan Bandwidth** and **Value Monitor** plots (`egui_plot`).
-  - Expandable and drag-resizable panels across the entire Home workspace with **automatic session persistence** (`~/.config/oxidescan/config.ini`) for layout ratios, language, and engine settings.
+  - Expandable and drag-resizable panels across the entire Home workspace with **automatic session persistence** (`~/.config/oxidescan/config.ini`) for exact window size/position/maximized state, panel ratios, language, and engine settings.
   - Built-in **Memory Regions (`/proc/[pid]/maps`)** inspector modal.
   - Multi-language UI (**English** default & **Italian**) with inline tooltips and settings explanations.
 
@@ -64,7 +69,8 @@ OxideScan/
 │   │       ├── freezer.rs        # Dedicated background freeze loop worker
 │   │       ├── icons.rs          # XDG/Steam/Windows PE .exe process icon resolver
 │   │       ├── memory.rs         # OS-agnostic traits + Linux process_vm_readv/writev
-│   │       ├── process.rs        # /proc enumerator, Steam/Wine detection & YAMA checks
+│   │       ├── money_scan.rs     # 2-pass kinetic currency scanner, anti-noise scorer & spend detector
+│   │       ├── process.rs        # /proc enumerator, VmRSS, UE5/Steam/Wine detection, SIGSTOP/CONT & YAMA
 │   │       ├── scanner.rs        # Parallel Rayon scanner, coalesced Next Scan & Undo
 │   │       └── types.rs          # ValueType, ScanType, ScanValue parsers & comparators
 │   └── oxidescan-gui/            # Native eframe/egui frontend

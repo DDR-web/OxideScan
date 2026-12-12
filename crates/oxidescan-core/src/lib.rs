@@ -8,6 +8,7 @@ pub mod error;
 pub mod freezer;
 pub mod icons;
 pub mod memory;
+pub mod money_scan;
 pub mod process;
 pub mod scanner;
 pub mod types;
@@ -19,8 +20,14 @@ pub use memory::{
     MemoryReader, MemoryRegion, MemoryWriter, ProcessVmIo, RegionCategory, RegionPerms,
     DEFAULT_CHUNK_SIZE,
 };
+pub use money_scan::{
+    encode_scaled_money_bytes, format_money_rate, format_money_value, parse_currency_input,
+    parse_currency_number, parse_narrow_range, MoneyBehavior, MoneyCandidate, MoneyDiscoveryConfig,
+    MoneyScanMode, MoneyTrackerSession, ParsedCurrencyQuery, MAX_MONEY_CANDIDATES,
+};
 pub use process::{
-    check_ptrace_scope, filter_processes, list_processes, ProcessInfo, PtraceScopeStatus,
+    check_ptrace_scope, filter_processes, list_processes, pause_process, resume_process,
+    ProcessInfo, PtraceScopeStatus,
 };
 pub use scanner::{
     format_bytes_volume, ScanMatch, ScanProgressTracker, ScanTelemetry, ScannerSession,

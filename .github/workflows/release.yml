@@ -103,12 +103,11 @@ jobs:
           \`\`\`
 
           ### Highlights
+          - **Kinetic Money Scanner (\`Money Scan\`)**: 2-pass parallel discovery for fast-moving and abbreviated (\`K\`/\`M\`/\`B\`/\`T\`) game currencies, Auto-Detect (no number) mode, anti-timer/FPS/oscillator/UE5-replica scoring, \`Watch for Spend\` confirmation, hover-stable table ordering (\`Lock Order\`), and optional safe \`Pause/Resume Game\` (\`SIGSTOP\`/\`SIGCONT\`)
+          - **Smart Process Picker**: real Linux desktop, Steam/Proton, and embedded Windows PE \`.exe\` icons, live RAM (\`VmRSS\`) badges, RAM-descending game sorting, and Unreal Engine \`GameThread\` -> \`.exe\` name resolution
+          - **Smooth Resize & Exact Window Persistence**: tear-free Linux X11 resizing and automatic persistence of window size, position, maximized state, panel ratios, and settings (\`~/.config/oxidescan/config.ini\`)
           - Zero-\`ptrace\` bulk memory scanning via \`process_vm_readv\` / \`process_vm_writev\` with Rayon multithreading
-          - Full Cheat Engine-style scan modes (\`All\`, integers, floats, strings, AOB, Hex, \`Undo Scan\`)
-          - Multi-selection (\`Click\`, \`Ctrl+Click\`, \`Shift+Click\`, \`Ctrl+A\`, live rubber-band marquee) in Scan Results & Cheat List
-          - Async background value freezer with customizable hotkeys
-          - Process Picker with real Linux desktop, Steam/Proton, and embedded Windows PE \`.exe\` icons
-          - Real-time Scan Bandwidth & Value Monitor plots, expandable panels, fluid 60 FPS animations, and persistent session layout (\`~/.config/oxidescan/config.ini\`)
+          - Full Cheat Engine-style scan modes (\`All\`, integers, floats, strings, AOB, Hex, \`Undo Scan\`), multi-selection (\`Ctrl+Click\`, \`Shift+Click\`, \`Ctrl+A\`, rubber-band marquee), async value freezer with custom hotkeys, and live Bandwidth / Value Monitor plots
           - English (default) & Italian UI
           EOF
 

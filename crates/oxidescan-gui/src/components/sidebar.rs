@@ -9,12 +9,14 @@ use crate::theme;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SidebarTab {
     Home,
+    MoneyScan,
     Settings,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SidebarIcon {
     Home,
+    MoneyScan,
     Settings,
 }
 
@@ -27,7 +29,7 @@ pub fn show_sidebar(
     ui.vertical_centered(|ui| {
         ui.add_space(10.0);
 
-        // Nuovo logo ufficiale OxideScan in alto
+        // Logo ufficiale OxideScan in alto
         if let Some(tex) = logo_tex {
             ui.add(
                 Image::new(tex)
@@ -38,7 +40,7 @@ pub fn show_sidebar(
 
         ui.add_space(16.0);
 
-        // Voce principale: Home (con icona casa vettoriale, mai quadratino mancante)
+        // Voce principale: Home
         if sidebar_nav_item(
             ui,
             SidebarIcon::Home,
@@ -48,6 +50,21 @@ pub fn show_sidebar(
         .clicked()
         {
             *active_tab = SidebarTab::Home;
+        }
+
+        ui.add_space(4.0);
+
+        // Voce dedicata subito sotto Home: Money Scan / Scan Soldi
+        if sidebar_nav_item(
+            ui,
+            SidebarIcon::MoneyScan,
+            lang.money_scan_nav(),
+            *active_tab == SidebarTab::MoneyScan,
+        )
+        .on_hover_text(lang.money_scan_nav_tooltip())
+        .clicked()
+        {
+            *active_tab = SidebarTab::MoneyScan;
         }
 
         // Spinge Impostazioni in fondo alla sidebar lasciando margine sicuro
@@ -109,14 +126,12 @@ fn sidebar_nav_item(ui: &mut Ui, icon: SidebarIcon, label: &str, selected: bool)
 
         match icon {
             SidebarIcon::Home => {
-                // Tetto spiovente
                 let roof_top = Pos2::new(ic.x, ic.y - 5.2);
                 let roof_l = Pos2::new(ic.x - 5.8, ic.y - 0.2);
                 let roof_r = Pos2::new(ic.x + 5.8, ic.y - 0.2);
                 painter.line_segment([roof_l, roof_top], stroke);
                 painter.line_segment([roof_top, roof_r], stroke);
 
-                // Pareti e base della casa
                 let wall_tl = Pos2::new(ic.x - 3.8, ic.y - 0.8);
                 let wall_bl = Pos2::new(ic.x - 3.8, ic.y + 4.8);
                 let wall_br = Pos2::new(ic.x + 3.8, ic.y + 4.8);
@@ -125,8 +140,48 @@ fn sidebar_nav_item(ui: &mut Ui, icon: SidebarIcon, label: &str, selected: bool)
                 painter.line_segment([wall_bl, wall_br], stroke);
                 painter.line_segment([wall_br, wall_tr], stroke);
             }
+            SidebarIcon::MoneyScan => {
+                // Moneta/radar vettoriale: cerchio esterno + simbolo "$" geometrico pulito
+                painter.circle_stroke(ic, 5.8, stroke);
+                let thin = Stroke::new(1.3_f32, icon_color);
+                painter.line_segment(
+                    [Pos2::new(ic.x, ic.y - 4.0), Pos2::new(ic.x, ic.y + 4.0)],
+                    thin,
+                );
+                painter.line_segment(
+                    [
+                        Pos2::new(ic.x + 2.2, ic.y - 2.2),
+                        Pos2::new(ic.x - 1.4, ic.y - 2.2),
+                    ],
+                    thin,
+                );
+                painter.line_segment(
+                    [
+                        Pos2::new(ic.x - 1.4, ic.y - 2.2),
+                        Pos2::new(ic.x - 1.4, ic.y),
+                    ],
+                    thin,
+                );
+                painter.line_segment(
+                    [Pos2::new(ic.x - 1.4, ic.y), Pos2::new(ic.x + 1.6, ic.y)],
+                    thin,
+                );
+                painter.line_segment(
+                    [
+                        Pos2::new(ic.x + 1.6, ic.y),
+                        Pos2::new(ic.x + 1.6, ic.y + 2.2),
+                    ],
+                    thin,
+                );
+                painter.line_segment(
+                    [
+                        Pos2::new(ic.x + 1.6, ic.y + 2.2),
+                        Pos2::new(ic.x - 2.2, ic.y + 2.2),
+                    ],
+                    thin,
+                );
+            }
             SidebarIcon::Settings => {
-                // Ingranaggio vettoriale pulito (anello + 8 denti radiali)
                 painter.circle_stroke(ic, 2.5, stroke);
                 let teeth = 8;
                 for i in 0..teeth {
@@ -142,7 +197,7 @@ fn sidebar_nav_item(ui: &mut Ui, icon: SidebarIcon, label: &str, selected: bool)
             Pos2::new(rect.left() + 25.0, rect.center().y),
             Align2::LEFT_CENTER,
             label,
-            FontId::new(12.2, FontFamily::Proportional),
+            FontId::new(11.8, FontFamily::Proportional),
             text_color,
         );
     }
