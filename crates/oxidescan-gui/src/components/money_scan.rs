@@ -44,6 +44,7 @@ pub fn show_money_scan_panel(
     include_cents: &mut bool,
     watch_for_spend: bool,
     order_locked: bool,
+    table_filter: &mut String,
     progress_ratio: f32,
     shimmer_t: Option<f32>,
     telemetry_text: &str,
@@ -415,6 +416,16 @@ pub fn show_money_scan_panel(
                         action.refine_unchanged = true;
                     }
 
+                    // Filtro live istantaneo su TUTTI i candidati (es. scrivi "999" o "102")
+                    let filter_edit = ui.add(
+                        egui::TextEdit::singleline(table_filter)
+                            .desired_width(118.0)
+                            .hint_text(lang.money_table_filter_hint()),
+                    );
+                    if filter_edit.has_focus() {
+                        action.table_interacted = true;
+                    }
+
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if compact_refine_button(ui, lang.money_reset_btn(), theme::ACCENT_RED)
                             .clicked()
@@ -473,7 +484,32 @@ pub fn show_money_scan_panel(
                 return;
             }
 
-            let visible_count = candidates.len().min(300);
+            let filter_q = table_filter
+                .trim()
+                .to_ascii_lowercase()
+                .replace([',', '.', ' '], "");
+            let filtered_indices: Vec<usize> = if filter_q.is_empty() {
+                (0..candidates.len().min(2000)).collect()
+            } else {
+                candidates
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, c)| {
+                        let raw_int = format!("{}", c.current_value.round() as i64);
+                        let fmt_val = format_money_value(c.current_value)
+                            .to_ascii_lowercase()
+                            .replace([',', '.'], "");
+                        let addr_hex = format!("0x{:x}", c.address);
+                        raw_int.contains(&filter_q)
+                            || fmt_val.contains(&filter_q)
+                            || addr_hex.contains(&filter_q)
+                    })
+                    .map(|(i, _)| i)
+                    .take(2000)
+                    .collect()
+            };
+
+            let visible_count = filtered_indices.len();
             let table_h = ui.available_height().max(80.0);
             let header_h = 22.0;
             let row_h = 28.0;
@@ -525,7 +561,7 @@ pub fn show_money_scan_panel(
                 .body(|body| {
                     body.rows(row_h, visible_count, |mut row| {
                         let idx = row.index();
-                        let cand = &candidates[idx];
+                        let cand = &candidates[filtered_indices[idx]];
                         let mut row_y_range: Option<(f32, f32)> = None;
 
                         // Col 1: Confidence bar + SPEND badge

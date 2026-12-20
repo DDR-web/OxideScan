@@ -81,7 +81,7 @@ impl Default for MoneyDiscoveryConfig {
             include_cents: false,
             chunk_size: DEFAULT_CHUNK_SIZE,
             batch_window_ms: 220,
-            approx_kinetic_window_ms: 1200,
+            approx_kinetic_window_ms: 1600,
             num_threads: None,
         }
     }
@@ -135,6 +135,9 @@ pub struct MoneyCandidate {
     pub dec_steps: u32,
     /// Numero di inversioni di direzione (su->giù o giù->su): valori oscillanti UE5/audio ne hanno molte!
     pub oscillation_flips: u32,
+    /// Somma dei |delta| osservati: combinata col delta netto distingue valute tycoon con bollette
+    /// (netto positivo) dal puro rumore oscillante a media nulla.
+    pub total_abs_delta: f64,
     last_dir: i8,
     pub rate_per_sec: f64,
     pub confidence: u8,
@@ -1474,6 +1477,7 @@ impl MoneyTrackerSession {
                 if delta.abs() > 1e-4 {
                     cand.changes_count = cand.changes_count.saturating_add(1);
                     cand.last_change_secs = now_secs;
+                    cand.total_abs_delta += delta.abs();
                     let new_dir: i8 = if delta > 0.0 { 1 } else { -1 };
                     if cand.last_dir != 0 && cand.last_dir != new_dir {
                         cand.oscillation_flips = cand.oscillation_flips.saturating_add(1);
@@ -1486,17 +1490,19 @@ impl MoneyTrackerSession {
                         cand.dec_steps = cand.dec_steps.saturating_add(1);
 
                         // Rilevazione spesa SOLO quando `watch_for_spend` è attivo esplicitamente
-                        // E il candidato NON è un float oscillante dell'engine!
+                        // E il candidato NON è puro rumore oscillante a media nulla!
                         let drop_mag = -delta;
                         let drop_ratio = if prev_val > 0.0 {
                             drop_mag / prev_val
                         } else {
                             0.0
                         };
-                        let clean_non_oscillating =
-                            cand.oscillation_flips <= 2 && cand.dec_steps <= 2;
+                        let net_eff = (cand.current_value - cand.initial_value)
+                            / cand.total_abs_delta.max(1e-6);
+                        let is_pure_oscillator =
+                            cand.oscillation_flips >= 4 && net_eff.abs() < 0.20;
                         if self.watch_for_spend
-                            && clean_non_oscillating
+                            && !is_pure_oscillator
                             && drop_mag >= 1.0
                             && drop_ratio <= 0.995
                         {
@@ -1504,10 +1510,10 @@ impl MoneyTrackerSession {
                         }
                     }
 
-                    // Se un candidato oscilla ripetutamente (jitter engine), revoca qualsiasi badge SPEND!
-                    if cand.oscillation_flips >= 3
-                        || (self.behavior == MoneyBehavior::IncreasingFast && cand.dec_steps >= 3)
-                    {
+                    // Revoca badge SPEND! solo se si rivela un vero oscillatore a trend netto quasi nullo
+                    let net_eff =
+                        (cand.current_value - cand.initial_value) / cand.total_abs_delta.max(1e-6);
+                    if cand.oscillation_flips >= 4 && net_eff.abs() < 0.20 {
                         cand.spend_drop_detected = None;
                     }
 
@@ -1684,6 +1690,7 @@ fn make_candidate(
         inc_steps: if changed && delta > 0.0 { 1 } else { 0 },
         dec_steps: if changed && delta < 0.0 { 1 } else { 0 },
         oscillation_flips: 0,
+        total_abs_delta: if changed { delta.abs() } else { 0.0 },
         last_dir: if changed {
             if delta > 0.0 {
                 1
@@ -1736,11 +1743,7 @@ fn blind_delta_matches(
     }
 
     let rate = delta / dt_secs;
-    if is_engine_timer_rate(rate, vt) || is_fps_counter_rate(rate, vt) {
-        return false;
-    }
-
-    true
+    !(is_engine_timer_rate(rate, vt) || is_fps_counter_rate(rate, vt))
 }
 
 fn score_candidate(
@@ -1778,25 +1781,36 @@ fn score_candidate(
         }
     }
 
-    // 2b. Penalità per sciami di contatori interni engine replicati (es. 5-50 copie identiche in UE5)
-    if replica_count >= 12 {
-        score -= 34;
-    } else if replica_count >= 5 {
-        score -= 22;
+    // 2b. Penalità per sciami di contatori interni engine replicati (es. 7-50 copie identiche in UE5).
+    // Soglia >= 7 così copie legittime della valuta (GameState + HUD + Widget + Save = 2-6 copie) non vengono penalizzate.
+    if replica_count >= 14 {
+        score -= 32;
+    } else if replica_count >= 7 {
+        score -= 20;
     }
 
-    // 2c. Penalità pesante per valori oscillanti (jitter audio/render/fisica che salgono e scendono)
-    if behavior != MoneyBehavior::Fluctuating {
-        if c.oscillation_flips >= 4 {
+    // 2c. Analisi efficienza del trend netto:
+    // distingue soldi tycoon con bollette/spese periodiche (netto positivo, efficiency >= 0.30)
+    // dal puro rumore oscillante dell'engine (audio/render/fisica a media quasi nulla, |efficiency| < 0.25).
+    let net_delta = c.current_value - c.initial_value;
+    let net_efficiency = if c.total_abs_delta > 1e-4 {
+        net_delta / c.total_abs_delta
+    } else {
+        0.0
+    };
+    let is_zero_net_oscillator = c.oscillation_flips >= 3 && net_efficiency.abs() < 0.25;
+
+    if behavior != MoneyBehavior::Fluctuating && is_zero_net_oscillator {
+        if c.oscillation_flips >= 5 {
             score -= 55;
-        } else if c.oscillation_flips >= 2 {
-            score -= 35;
+        } else {
+            score -= 38;
         }
     }
 
     // 3. Analisi cinetica del movimento
     let span_dt = (c.last_seen_secs - c.first_seen_secs).max(0.05);
-    let overall_rate = (c.current_value - c.initial_value) / span_dt;
+    let overall_rate = net_delta / span_dt;
     let effective_rate = if c.changes_count >= 2 {
         overall_rate
     } else {
@@ -1815,20 +1829,25 @@ fn score_candidate(
                 MoneyBehavior::IncreasingFast => {
                     if c.inc_steps >= 2 && c.dec_steps == 0 && c.oscillation_flips == 0 {
                         score += 24;
+                    } else if net_delta > 0.0 && net_efficiency >= 0.30 {
+                        // Crescita netta reale nonostante bollette/spese periodiche (tipico dei tycoon!)
+                        score += 21;
                     } else if c.inc_steps >= 2 && c.spend_drop_detected.is_some() {
                         score += 20;
-                    } else if c.inc_steps >= 1 && c.dec_steps == 0 {
+                    } else if c.inc_steps >= 1 && net_delta > 0.0 {
                         score += 14;
-                    } else if c.dec_steps >= 2 {
-                        score -= 24;
+                    } else if is_zero_net_oscillator || net_delta < 0.0 {
+                        score -= 22;
                     } else {
-                        score -= 10;
+                        score -= 8;
                     }
                 }
                 MoneyBehavior::DecreasingFast => {
                     if c.dec_steps >= 2 && c.inc_steps == 0 && c.oscillation_flips == 0 {
                         score += 24;
-                    } else if c.dec_steps >= 1 && c.inc_steps == 0 {
+                    } else if net_delta < 0.0 && net_efficiency <= -0.30 {
+                        score += 21;
+                    } else if c.dec_steps >= 1 && net_delta < 0.0 {
                         score += 14;
                     } else {
                         score -= 22;
@@ -1864,8 +1883,8 @@ fn score_candidate(
         score += 3;
     }
 
-    // 5. Conferma tramite spesa sotto `Watch for Spend` (solo su candidati NON oscillanti!)
-    if c.spend_drop_detected.is_some() && !timer_or_fps && c.oscillation_flips <= 2 {
+    // 5. Conferma tramite spesa sotto `Watch for Spend` (solo su candidati NON puro rumore oscillante!)
+    if c.spend_drop_detected.is_some() && !timer_or_fps && !is_zero_net_oscillator {
         score = score.clamp(65, 92) + 30;
     } else {
         // Senza conferma spesa, limita il tetto a 92% così il 95-99% è riservato ai veri SPEND!
@@ -2125,6 +2144,70 @@ mod tests {
         // Verifica anche il range stretto di Narrow by Value (±4% per 255k)
         let (n_lo, n_hi) = parse_narrow_range("255k").unwrap();
         assert!(n_lo > 240_000.0 && n_hi < 268_000.0);
+    }
+
+    #[test]
+    fn tycoon_money_with_periodic_upkeep_bills_beats_oscillating_noise() {
+        // Simula Data Center Tycoon: i soldi salgono di +25 (ricavi) e scendono di -6 (elettricità)
+        // alternandosi -> crescita netta forte (+57 su 93 totale, efficiency ~0.61), NON deve essere
+        // affossato come rumore oscillante!
+        let mut money = Box::new(9_900_u32);
+        let mut jitter = Box::new(9_900_u32);
+        let money_addr = (&*money as *const u32) as usize;
+        let jitter_addr = (&*jitter as *const u32) as usize;
+
+        let io = ProcessVmIo::new(std::process::id());
+        let mut session = MoneyTrackerSession::new();
+        session.behavior = MoneyBehavior::IncreasingFast;
+        session.approx_center = Some(9_900.0);
+        session.candidates = vec![
+            make_candidate(
+                jitter_addr,
+                ValueType::U32,
+                1.0,
+                RegionCategory::Anonymous,
+                9_900.0,
+                None,
+                0.0,
+            ),
+            make_candidate(
+                money_addr,
+                ValueType::U32,
+                1.0,
+                RegionCategory::Anonymous,
+                9_900.0,
+                None,
+                0.0,
+            ),
+        ];
+
+        let money_seq = [9_925, 9_919, 9_944, 9_938, 9_963, 9_957];
+        let jitter_seq = [9_940, 9_870, 9_935, 9_865, 9_930, 9_880];
+        for i in 0..money_seq.len() {
+            *money = money_seq[i];
+            *jitter = jitter_seq[i];
+            session
+                .sample_live_tick(&io, i + 1 == money_seq.len())
+                .unwrap();
+        }
+
+        assert_eq!(session.candidates[0].address, money_addr);
+        assert!(
+            session.candidates[0].confidence >= 75,
+            "tycoon money with periodic upkeep should score high, got {}",
+            session.candidates[0].confidence
+        );
+        let jitter_c = session
+            .candidates
+            .iter()
+            .find(|c| c.address == jitter_addr)
+            .unwrap();
+        assert!(
+            session.candidates[0].confidence > jitter_c.confidence + 35,
+            "tycoon money ({}) must strongly outrank zero-net jitter ({})",
+            session.candidates[0].confidence,
+            jitter_c.confidence
+        );
     }
 
     #[test]

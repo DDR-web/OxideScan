@@ -207,6 +207,7 @@ pub struct OxideScanApp {
     money_telemetry_text: String,
     money_status_banner: Option<(String, bool)>,
     money_quick_set_inputs: HashMap<(usize, ValueType), String>,
+    money_table_filter: String,
     money_lock_order: bool,
     money_table_interacted: bool,
     last_money_live_tick: Instant,
@@ -340,6 +341,7 @@ impl OxideScanApp {
             money_telemetry_text: String::new(),
             money_status_banner: None,
             money_quick_set_inputs: HashMap::new(),
+            money_table_filter: String::new(),
             money_lock_order: false,
             money_table_interacted: false,
             last_money_live_tick: now,
@@ -479,7 +481,7 @@ impl OxideScanApp {
             include_cents: self.money_include_cents,
             chunk_size: self.chunk_size_kb * 1024,
             batch_window_ms: 220,
-            approx_kinetic_window_ms: 1200,
+            approx_kinetic_window_ms: 1600,
             num_threads: Some(self.rayon_threads),
         };
 
@@ -503,6 +505,7 @@ impl OxideScanApp {
         self.money_telemetry_text = self.lang.scanning_status().to_string();
         self.money_status_banner = None;
         self.money_quick_set_inputs.clear();
+        self.money_table_filter.clear();
     }
 
     fn reset_money_scan(&mut self) {
@@ -516,6 +519,7 @@ impl OxideScanApp {
         self.money_telemetry_text.clear();
         self.money_status_banner = None;
         self.money_quick_set_inputs.clear();
+        self.money_table_filter.clear();
     }
 
     fn poll_active_money_job(&mut self) {
@@ -1659,6 +1663,7 @@ impl OxideScanApp {
             &mut self.money_include_cents,
             self.money_session.watch_for_spend(),
             self.money_lock_order,
+            &mut self.money_table_filter,
             self.money_anim_progress_ratio,
             shimmer_t,
             &telem_str,

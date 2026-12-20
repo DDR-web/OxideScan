@@ -980,4 +980,11 @@ impl Language {
             Language::English => "(order paused)",
         }
     }
+
+    pub fn money_table_filter_hint(&self) -> &'static str {
+        match self {
+            Language::Italian => "Filtra cifra/indirizzo...",
+            Language::English => "Filter value/addr...",
+        }
+    }
 }
